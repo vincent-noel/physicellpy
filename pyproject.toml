@@ -52,11 +52,13 @@ wheel.packages = []
 # history, so scikit-build-core's default git-aware sdist file list already
 # includes it -- no forced sdist.include needed (an earlier version of this
 # project vendored PhysiCell as an untracked directory instead, which did
-# need one). CMakeLists.txt's file(GLOB ...) calls only ever touch
-# PhysiCell-development's core/, BioFVM/, and modules/ subdirectories --
-# everything else in that tree (sample projects, addons, unit tests, its
-# own build outputs) is upstream PhysiCell content unrelated to building
-# this module, and made the sdist a bloated 36MB before being excluded here.
+# need one). CMakeLists.txt only compiles PhysiCell-development's core/,
+# BioFVM/, modules/, addons/PhysiMeSS/ and addons/PhysiBoSS/src/ --
+# everything else in that tree (sample projects, the other addons, unit
+# tests, its own build outputs) is upstream PhysiCell content unrelated to
+# building this module, and made the sdist a bloated 36MB before being
+# excluded here. (MaBoSS itself isn't vendored: CMakeLists.txt downloads its
+# sources at build time.)
 # licenses/ and VERSION.txt are kept even though unused by the build itself,
 # since LICENSE references the former.
 #
@@ -70,7 +72,8 @@ wheel.packages = []
 # physicellpy itself, just not shipped in the sdist/wheel.
 sdist.exclude = [
     "build/", "tests/", "*.zip",
-    "PhysiCell-development/addons/", "PhysiCell-development/beta/",
+    "PhysiCell-development/addons/dFBA/", "PhysiCell-development/addons/libRoadrunner/",
+    "PhysiCell-development/beta/",
     "PhysiCell-development/config/", "PhysiCell-development/custom_modules/",
     "PhysiCell-development/examples/", "PhysiCell-development/matlab/",
     "PhysiCell-development/output/", "PhysiCell-development/povray/",
@@ -89,3 +92,35 @@ sdist.exclude = [
 # at all on a Windows runner -- every build filtered out, no error, just an
 # empty wheelhouse.
 build = "cp310-* cp311-* cp312-* cp313-*"
+
+# flex and bison, needed to compile libMaBoSS from source for PhysiBoSS (see
+# CMakeLists.txt). Set here rather than in each workflow so every wheel
+# workflow (build-*-wheels, release-wheels, publish-pypi) picks them up.
+# before-all runs once per platform: inside the manylinux/musllinux
+# container on Linux, on the runner itself on macOS/Windows.
+[tool.cibuildwheel.linux]
+# flex is built from source, as MaBoSS's own cmaboss wheel builds do: the
+# manylinux images' packaged flex (2.5.37 in manylinux2014, 2.6.1 in
+# manylinux_2_28) doesn't define the yy_* aliases under %option prefix, and
+# MaBoSS's RunConfigGrammar.y calls yy_scan_string ("was not declared in
+# this scope"). -D_GNU_SOURCE works around flex 2.6.4's bootstrap segfault
+# on glibc >= 2.26 (manylinux_2_28). The packaged bison (3.0.4) is fine.
+before-all = """
+yum install -y bison m4 && \
+curl -sSL https://github.com/westes/flex/releases/download/v2.6.4/flex-2.6.4.tar.gz | tar xz && \
+cd flex-2.6.4 && ./configure --prefix=/usr/local --disable-nls CFLAGS="-O2 -D_GNU_SOURCE" && \
+make -j4 && make install && cd .. && rm -rf flex-2.6.4\
+"""
+
+[[tool.cibuildwheel.overrides]]
+select = "*-musllinux*"
+before-all = "apk add flex bison"
+
+[tool.cibuildwheel.macos]
+# Apple's /usr/bin/bison is 2.3; MaBoSS needs >= 3. CMakeLists.txt finds
+# this keg-only Homebrew bison via `brew --prefix bison`.
+before-all = "brew install bison"
+
+[tool.cibuildwheel.windows]
+# Provides win_flex/win_bison, which CMake's FindFLEX/FindBISON look for.
+before-all = "choco install winflexbison3 -y"

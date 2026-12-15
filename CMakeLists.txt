@@ -26,7 +26,9 @@ if(APPLE AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET AND NOT DEFINED ENV{CIBUILD
     set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS version")
 endif()
 
-cmake_minimum_required(VERSION 3.15)
+# 3.18 for FetchContent's SOURCE_SUBDIR, used below to download the MaBoSS
+# sources without add_subdirectory()-ing MaBoSS's own top-level CMakeLists.
+cmake_minimum_required(VERSION 3.18)
 project(physicellpy LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -140,6 +142,108 @@ endif()
 
 find_package(OpenMP REQUIRED)
 target_link_libraries(physicell_core PUBLIC OpenMP::OpenMP_CXX)
+
+# --- Step 1b: PhysiBoSS (MaBoSS Boolean-network intracellular models) ---
+# PhysiCell itself already contains everything PhysiBoSS needs, behind
+# #ifdef ADDON_PHYSIBOSS: parsing <intracellular type="maboss"> in
+# core/PhysiCell_cell.cpp, and writing *_boolean_intracellular.csv in
+# modules/PhysiCell_MultiCellDS.cpp. Both files are already in
+# physicell_core, so the define goes on the whole library, along with the
+# addon's own sources and libMaBoSS.
+#
+# libMaBoSS is compiled from source here rather than linked from MaBoSS's
+# prebuilt release archives (which PhysiBoSS's own CMakeLists/Makefiles
+# use): the Linux archive is built with GCC 13 on Ubuntu 24.04, references
+# glibc-2.38-only symbols (__isoc23_sscanf) and uses the new C++11 string
+# ABI, so it can't be linked inside the manylinux images cibuildwheel uses.
+# Building from source needs flex and bison (>= 3.0; macOS ships 2.3, so
+# use Homebrew's), see [tool.cibuildwheel.*] before-all in pyproject.toml.
+option(PHYSICELLPY_PHYSIBOSS "Build with PhysiBoSS (MaBoSS intracellular models) support" ON)
+# MaBoSS stores network states in a fixed-size bitset, so the largest
+# supported network is a compile-time choice. 64 uses a plain 64-bit word
+# (fastest); larger values use std::bitset. 128 matches the default of
+# PhysiBoSS's sample-project Makefiles.
+set(PHYSICELLPY_MABOSS_MAXNODES 128 CACHE STRING "Maximum number of nodes in a MaBoSS network (64, 128, 256, ...)")
+
+if(PHYSICELLPY_PHYSIBOSS)
+    # Newer than the v2.6.5.3 that PhysiCell-development's own
+    # addons/PhysiBoSS/setup_libmaboss.py and CMakeLists.txt download.
+    set(MABOSS_VERSION v2.6.8.0)
+
+    # SOURCE_SUBDIR points at a directory with no CMakeLists.txt, so
+    # FetchContent_MakeAvailable() only downloads: MaBoSS's top-level
+    # CMakeLists uses CMAKE_SOURCE_DIR (wrong once it's a subproject) and
+    # also builds executables and installs targets we don't want in the
+    # wheel. Its engine/src/CMakeLists.txt is included below instead, for
+    # the library's source list and its flex/bison rules.
+    include(FetchContent)
+    FetchContent_Declare(maboss
+        URL https://github.com/sysbio-curie/MaBoSS/archive/refs/tags/${MABOSS_VERSION}.tar.gz
+        URL_HASH SHA256=cd8246fb95948396360c1e0b59ba8e7ad09cb123cb4d510341d944e189e42a02
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+        SOURCE_SUBDIR engine/doc
+    )
+    FetchContent_MakeAvailable(maboss)
+
+    # Apple's /usr/bin/bison is 2.3, too old for MaBoSS's grammars
+    # (%define api.prefix {rc} needs bison 3). Homebrew's bison is keg-only,
+    # so point FindBISON at it explicitly, same way libomp is found above.
+    if(APPLE AND NOT DEFINED BISON_EXECUTABLE)
+        execute_process(
+            COMMAND brew --prefix bison
+            OUTPUT_VARIABLE BISON_PREFIX
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET
+        )
+        if(BISON_PREFIX AND EXISTS "${BISON_PREFIX}/bin/bison")
+            set(BISON_EXECUTABLE "${BISON_PREFIX}/bin/bison" CACHE FILEPATH "bison executable")
+        endif()
+    endif()
+
+    # engine/src/CMakeLists.txt appends to src_files, and its flex/bison
+    # rules write their output under CMakeFiles/${MABOSS_LIBNAME}.dir/.
+    set(MABOSS_LIBNAME maboss)
+    set(src_files "")
+    include(${maboss_SOURCE_DIR}/engine/src/CMakeLists.txt)
+
+    add_library(maboss STATIC ${src_files})
+    # C++11, as MaBoSS's own build uses: older flex versions (e.g. 2.5.37
+    # in manylinux2014) emit `register`, which C++17 removed.
+    set_target_properties(maboss PROPERTIES
+        CXX_STANDARD 11
+        POSITION_INDEPENDENT_CODE ON
+    )
+    target_include_directories(maboss PUBLIC
+        "${maboss_SOURCE_DIR}/engine/src"
+        "${maboss_SOURCE_DIR}/engine/src/parsers"
+    )
+    # PUBLIC: MAXNODES (and STD_THREAD, via MetaEngine.h) change MaBoSS's
+    # headers, so every translation unit that includes them -- the PhysiBoSS
+    # sources and PhysiCell_cell.cpp in physicell_core -- must see the same
+    # values the library was built with.
+    target_compile_definitions(maboss PUBLIC MAXNODES=${PHYSICELLPY_MABOSS_MAXNODES})
+    if(MSVC)
+        # No pthreads on MSVC: MaBoSS's own MSVC builds use std::thread.
+        target_compile_definitions(maboss PUBLIC STD_THREAD=1)
+        target_compile_options(maboss PRIVATE /bigobj /O2)
+    else()
+        find_package(Threads REQUIRED)
+        target_link_libraries(maboss PUBLIC Threads::Threads)
+        target_compile_options(maboss PRIVATE -O2)
+    endif()
+    target_link_libraries(maboss PUBLIC ${CMAKE_DL_LIBS})
+
+    # Not utils.cpp: it's a one-line #include of the header-only utils.h,
+    # left out of PhysiBoSS's own Makefile/CMake source lists too, and it
+    # doesn't compile standalone (utils.h uses Hill_response_function
+    # without including PhysiCell_basic_signaling.h).
+    target_sources(physicell_core PRIVATE
+        "${PHYSICELL_ROOT}/addons/PhysiBoSS/src/maboss_intracellular.cpp"
+        "${PHYSICELL_ROOT}/addons/PhysiBoSS/src/maboss_network.cpp"
+    )
+    target_compile_definitions(physicell_core PUBLIC ADDON_PHYSIBOSS)
+    target_link_libraries(physicell_core PUBLIC maboss)
+endif()
 
 # --- Step 2: the pybind11 extension module itself ---
 # Opt pybind11 into the modern FindPython module (Python3::Python etc.)

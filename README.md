@@ -45,6 +45,19 @@ mkdir build && cd build && cmake .. && cmake --build . -j
 export PYTHONPATH=$PWD:$PYTHONPATH
 ```
 
+PhysiBoSS (`<intracellular type="maboss">` Boolean-network models) is built
+in by default. The build downloads the MaBoSS sources from GitHub and
+compiles them, which needs `flex` and `bison` >= 3.0 (`apt install flex
+bison`, `brew install bison` on macOS, `choco install winflexbison3` on
+Windows). Options:
+
+- `-DPHYSICELLPY_PHYSIBOSS=OFF` builds without it (no download, no flex/bison).
+- `-DPHYSICELLPY_MABOSS_MAXNODES=64|128|256|...` sets the largest Boolean
+  network supported (default 128; 64 is faster).
+
+With `pip install .`, pass these as e.g.
+`--config-settings=cmake.define.PHYSICELLPY_PHYSIBOSS=OFF`.
+
 Prebuilt wheels for macOS (arm64), Linux, and Windows are built by the
 GitHub Actions workflows in `.github/workflows/`, which you run manually.
 See [docs/publishing.md](docs/publishing.md) for publishing to PyPI.
