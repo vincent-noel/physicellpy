@@ -12,6 +12,12 @@ name: Publish to PyPI
 #   - Publish a GitHub Release -> always publishes to real PyPI.
 #   - Actions tab -> Run workflow -> choose testpypi or pypi.
 
+# PhysiBoSS: the wheels include PhysiBoSS, with libMaBoSS compiled from
+# source. The flex/bison installs that needs, and a PhysiBoSS smoke test run
+# on every built wheel (tests/physiboss_wheel_test.py), are configured once
+# in pyproject.toml's [tool.cibuildwheel] sections, which cibuildwheel reads
+# in every workflow -- so no PhysiBoSS-specific steps are needed here.
+
 on:
   release:
     types: [published]

@@ -93,6 +93,15 @@ sdist.exclude = [
 # empty wheelhouse.
 build = "cp310-* cp311-* cp312-* cp313-*"
 
+# Run on every built wheel, on its own platform: loads and steps the
+# PhysiBoSS tutorial's TNF model and fails if the Boolean states aren't
+# written, i.e. if the wheel was built without PhysiBoSS.
+test-command = "python {project}/tests/physiboss_wheel_test.py"
+# Linux tests run inside the build container. In manylinux2014 (glibc 2.17)
+# the newest numpy has no wheel, and pip would try, and fail, to compile it
+# ("NumPy requires GCC >= 10.3"); prefer the newest version with a wheel.
+environment = { PIP_PREFER_BINARY = "1" }
+
 # flex and bison, needed to compile libMaBoSS from source for PhysiBoSS (see
 # CMakeLists.txt). Set here rather than in each workflow so every wheel
 # workflow (build-*-wheels, release-wheels, publish-pypi) picks them up.

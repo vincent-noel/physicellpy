@@ -12,6 +12,13 @@ name: Build Windows wheels (MSVC)
 # Manual only -- no push/pull_request triggers. Trigger from the Actions
 # tab (or `gh workflow run build-windows-wheels.yml`) when you actually want
 # a Windows build, rather than on every push/PR.
+
+# PhysiBoSS: the wheels include PhysiBoSS, with libMaBoSS compiled from
+# source. The flex/bison installs that needs, and a PhysiBoSS smoke test run
+# on every built wheel (tests/physiboss_wheel_test.py), are configured once
+# in pyproject.toml's [tool.cibuildwheel] sections, which cibuildwheel reads
+# in every workflow -- so no PhysiBoSS-specific steps are needed here.
+
 on:
   workflow_dispatch:
 

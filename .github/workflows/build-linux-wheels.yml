@@ -20,6 +20,12 @@ name: Build Linux wheels
 # default (bundles libgomp.so into the wheel), same as delocate does for
 # macOS -- no manual repair command needed here either.
 
+# PhysiBoSS: the wheels include PhysiBoSS, with libMaBoSS compiled from
+# source. The flex/bison installs that needs, and a PhysiBoSS smoke test run
+# on every built wheel (tests/physiboss_wheel_test.py), are configured once
+# in pyproject.toml's [tool.cibuildwheel] sections, which cibuildwheel reads
+# in every workflow -- so no PhysiBoSS-specific steps are needed here.
+
 on:
   workflow_dispatch:
 
