@@ -52,7 +52,7 @@ jobs:
         # started within seconds -- GitHub has been winding down macos-13
         # capacity. Revisit if Intel Mac support is needed again; there was
         # no code reason to drop it.
-        os: [macos-14]
+        os: [macos-15]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout physicellpy (includes PhysiCell-development/)
